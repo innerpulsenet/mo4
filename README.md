@@ -55,7 +55,8 @@ sound.
   with Shift held. Double-click a node to zero it.
 - A lamp says whether the curve is on the headphones, and what the headphones hold is
   drawn dashed behind your edit until the two agree.
-- **Presets** in three groups, plus your own with SAVE AS.
+- **Presets** in five groups (tone, music, electronic, games and video), plus your own
+  with SAVE AS.
 - **Bass boost**, and the **sound mode**: off, equalizer or podcast. The curve is only
   heard in equalizer mode, so editing it switches the mode on.
 
@@ -125,11 +126,28 @@ above about 5.9 kHz. That is measured; it is not what the headphones report, whi
 | Music | Classic rock | +2.0 +1.0 +1.5 +1.0 0 | body and warmth, guitars forward, the top left alone |
 | Music | Alt rock | +2.5 -1.5 +0.5 +3.0 +1.0 | tight punch, less mud, guitar bite |
 | Music | Classical | -2.0 -1.0 0 +1.5 +1.5 | less of the stock bass lift, clear strings |
+| Music | Pop | +1.5 -1.0 +1.5 +1.5 +2.0 | a polished voice clear of the bass, a little sparkle |
+| Music | R&B | +3.5 +1.0 +1.0 -0.5 0 | a round low end, the voice forward, nothing added on top |
+| Music | Metal | +2.0 -2.5 -0.5 +4.0 +1.5 | double kicks that stay a click, riff bite |
+| Music | Jazz | -1.0 +1.5 +1.0 +0.5 +1.5 | upright bass above the sub, warm horns, ride cymbals |
+| Music | Acoustic | -1.0 +0.5 +1.5 +1.5 +1.0 | folk, country and singer-songwriter: guitar body and voice up front |
+| Music | Reggae | +3.5 +1.5 -1.0 -0.5 +0.5 | the bass line carried, the top relaxed |
+| Music | Lo-fi | +2.0 +1.5 +0.5 -1.5 -3.0 | study beats: warm and full, the top rolled off |
+| Electronic | EDM | +4.0 -1.0 -0.5 +1.5 +2.0 | big-room and festival: big drops, bright leads |
+| Electronic | House | +3.0 +0.5 -0.5 +1.0 +1.5 | a rounder kick, open hats |
+| Electronic | Techno | +4.0 -2.0 -0.5 +2.0 +1.0 | a driving kick kept tight, bite for percussion |
+| Electronic | Trance | +2.5 -1.0 +1.0 +1.0 +2.5 | the most air: soaring leads and pads |
+| Electronic | Drum & bass | +4.5 -0.5 -1.0 +2.0 +1.5 | a rolling sub under crisp breaks |
+| Electronic | Dubstep | +5.5 0 -1.5 +1.0 +0.5 | the deepest sub of any curve, room for the drop |
+| Electronic | Synthwave | +2.5 +1.0 -0.5 +0.5 +2.0 | warm bass, glossy synths |
 | Games | Footsteps | -4.0 -1.5 +2.5 +4.0 +0.5 | any shooter without a curve of its own |
 | Games | Hunt: Showdown | -2.0 +0.5 +2.0 +1.5 0 | the gentlest: sound traps, steps on every surface, how far off a shot was |
 | Games | PUBG | -2.5 +1.0 +3.0 +2.0 0 | heavy steps and the direction of a shot, less vehicle rumble |
 | Games | Call of Duty | -4.5 -2.0 +2.0 +5.0 +1.0 | the strongest: steps over explosions and streaks |
 | Games | The Finals | -3.5 -1.0 +2.5 +3.5 +0.5 | steps and gadgets over collapsing buildings |
+| Video | Movie | +2.5 -1.0 +2.0 +1.0 0 | dialogue lifted, effects and score keep their weight |
+| Video | Series | -1.0 -1.0 +2.5 +2.0 0 | the most dialogue lift, for mumbled lines mixed for TV speakers |
+| Video | YouTube | -1.5 -0.5 +2.0 +1.0 -1.0 | voices up, room boom down, hiss from cheap microphones softened |
 
 The shapes of the bands are measured; the taste is not. These are starting points by
 ear and by reasoning. They assume the bass-forward tuning reviewers agree these
@@ -165,6 +183,12 @@ as measured" when it does; for anything else the graph is five evenly spaced nod
 under the frequencies the headphones report. The curve shows the shape of a setting,
 not the drop in overall level that comes with a boost. The method and the numbers are in
 [docs/PROTOCOL.md](docs/PROTOCOL.md#what-the-bands-do).
+
+The electronic curves share one too: the kick and the sub carry the track, so the low
+shelf comes up, though less than it would for a neutral headphone; the 215 Hz bell decides
+whether the kick is tight or boomy; and the top shelf carries hats, risers and the air of
+a pad. The video curves lift the 1.1 kHz and 4.2 kHz bells, where dialogue is understood,
+and take the 215 Hz bell down, where boomy rooms and cheap microphones put their mud.
 
 The game curves share one idea. Rumble masks the quiet sounds that give a position
 away, and these headphones add bass of their own, so the low shelf comes down; steps,

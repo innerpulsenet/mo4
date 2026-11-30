@@ -552,8 +552,8 @@ impl App {
                     group = preset.group;
                     heading(ui, group);
                 }
-                // Rows are as tight as two lines allow, so every built-in curve is in view
-                // at the window's first size; the list scrolls once your own are added.
+                // Rows are as tight as two lines allow, so as many curves as can be are
+                // in view at once; the list scrolls through the rest.
                 let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 27.5), if usable { Sense::click() } else { Sense::hover() });
                 if self.saved.as_deref() == Some(preset.name.as_str()) {
                     // A curve that was just saved is brought into view.

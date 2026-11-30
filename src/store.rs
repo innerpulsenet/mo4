@@ -30,7 +30,7 @@ pub const YOURS: &str = "yours";
 /// The shapes are measured; the taste is not. These are starting points by ear and by
 /// reasoning. They assume what reviews agree on about these headphones, a bass-forward
 /// stock tuning, so they add less bass than a curve for a neutral headphone would.
-const BUILTIN: [(&str, &str, &str, [i8; 5]); 17] = [
+const BUILTIN: [(&str, &str, &str, [i8; 5]); 34] = [
     ("tone", "Flat", "no change", [0, 0, 0, 0, 0]),
     ("tone", "Warm", "fuller lows, soft top", [30, 15, 0, -15, -15]),
     // The shelf does the work; a little at 215 Hz carries the weight into the low mids.
@@ -56,6 +56,55 @@ const BUILTIN: [(&str, &str, &str, [i8; 5]); 17] = [
     // An orchestra wants the headphone out of the way: the stock bass lift taken
     // down, the mids untouched, strings and the air of the hall brought up gently.
     ("music", "Classical", "less bass, clear strings", [-20, -10, 0, 15, 15]),
+    // Polished, loud and voice-led: the low mids trimmed so the voice sits clear of
+    // the bass, presence and a little sparkle on top. The stock bass is left to work.
+    ("music", "Pop", "polished voice, sparkle", [15, -10, 15, 15, 20]),
+    // Smooth rather than punchy: a round low end and body in the low mids, the voice
+    // forward and nothing added at the top, where it would only turn hard.
+    ("music", "R&B", "smooth lows, silky voice", [35, 10, 10, -5, 0]),
+    // Double kicks and palm-muted riffs: the low mids pulled well back so the kick
+    // stays a click and not a boom, the most bite from the 4.2 kHz bell of any
+    // music curve, a little top for cymbals.
+    ("music", "Metal", "tight kicks, riff bite", [20, -25, -5, 40, 15]),
+    // Recorded in a room, with an upright bass that lives above the sub: the shelf
+    // down a little, the low mids and the wide middle up for wood and brass, air for
+    // ride cymbals.
+    ("music", "Jazz", "upright bass, horns", [-10, 15, 10, 5, 15]),
+    // Folk, country and singer-songwriter: the body of the guitar and the voice up
+    // front, the stock bass lift taken down a little, a touch of string detail.
+    ("music", "Acoustic", "folk, country, guitars", [-10, 5, 15, 15, 10]),
+    // The bass line is the melody: weight at the bottom and in the low mids, the
+    // middle eased back, the top relaxed.
+    ("music", "Reggae", "bass lines, laid back", [35, 15, -10, -5, 5]),
+    // Study beats are meant to be soft: warm and full below, the top rolled off so
+    // vinyl crackle and hats never tire the ear.
+    ("music", "Lo-fi", "dusty, warm, soft top", [20, 15, 5, -15, -30]),
+    // The dance floor. What these share: the kick and the sub carry the track, so the
+    // shelf comes up, though less than on a neutral headphone; the 215 Hz bell is the
+    // one that decides whether the kick is tight or boomy, and the top shelf carries
+    // hats, risers and the air of a pad. They differ in how far each goes.
+    //
+    // Big-room and festival tracks: a big shelf and a bright top, with the low mids
+    // cleared so the drop hits clean.
+    ("electronic", "EDM", "big drops, bright leads", [40, -10, -5, 15, 20]),
+    // A rounder kick than techno and an open, swinging top: the low mids kept, a lift
+    // for hats and shakers.
+    ("electronic", "House", "warm kick, open hats", [30, 5, -5, 10, 15]),
+    // A hard, driving kick: the strongest cut at 215 Hz so it stays tight at speed,
+    // bite in the upper mids for percussion and acid lines.
+    ("electronic", "Techno", "driving kick, tight lows", [40, -20, -5, 20, 10]),
+    // Supersaw leads and long pads: the middle up for the lead, the most air of the
+    // group, the sub kept moderate so the breakdowns stay open.
+    ("electronic", "Trance", "soaring leads, airy pads", [25, -10, 10, 10, 25]),
+    // Fast breaks over a rolling sub: deep weight, the middle eased back so the
+    // reese bass and the breaks do not crowd each other, snap at the top.
+    ("electronic", "Drum & bass", "rolling sub, crisp breaks", [45, -5, -10, 20, 15]),
+    // Sub drops are the point: the deepest shelf of any curve here, and the middle
+    // eased so the drop has room. The top is barely touched.
+    ("electronic", "Dubstep", "the deepest sub", [55, 0, -15, 10, 5]),
+    // Analog-style synths and gated drums: warm bass and low mids, the middle dipped,
+    // a glossy top.
+    ("electronic", "Synthwave", "warm bass, glossy top", [25, 10, -5, 5, 20]),
     // The games. What they share: rumble masks the quiet sounds that give a position
     // away, and these headphones add bass of their own, so the shelf at the bottom
     // comes down; steps, reloads and the cues that say where a sound is live from about
@@ -81,6 +130,18 @@ const BUILTIN: [(&str, &str, &str, [i8; 5]); 17] = [
     // Buildings come down all match long. Between the last two: the rumble of
     // destruction down, steps, gadgets and their beeps up.
     ("games", "The Finals", "cues over destruction", [-35, -10, 25, 35, 5]),
+    // Films, shows and video. Dialogue is the thing most often lost: it lives in the
+    // wide middle band and the 4.2 kHz bell, so both come up, and the 215 Hz bell
+    // comes down because boomy rooms and cheap microphones put their mud there.
+    //
+    // A film mix is wide: dialogue lifted, the effects and the score keep their weight.
+    ("video", "Movie", "dialogue, big effects", [25, -10, 20, 10, 0]),
+    // Streamed series are mixed for television speakers and often mumbled: the most
+    // dialogue lift of the three, the low end eased so the score does not bury it.
+    ("video", "Series", "mumbled lines clearer", [-10, -10, 25, 20, 0]),
+    // Speech from all sorts of microphones: voices up, room boom down, and the top
+    // trimmed a little so hiss and harsh esses on cheap microphones are softer.
+    ("video", "YouTube", "voices clear, less hiss", [-15, -5, 20, 10, -10]),
 ];
 
 pub fn builtin_presets() -> Vec<Preset> {
@@ -262,6 +323,52 @@ mod tests {
         let reach = |game| at(game, 4000.0) - at(game, 60.0);
         assert!(reach("hunt: showdown") < reach("pubg") && reach("pubg") < reach("the finals"));
         assert!(reach("the finals") < reach("footsteps") && reach("footsteps") < reach("call of duty"));
+    }
+
+    /// The rest of the music curves, held to their notes.
+    #[test]
+    fn genre_curves_do_what_their_notes_say() {
+        assert!(at("pop", 1000.0) > 1.0 && at("pop", 12000.0) > 1.5 && at("pop", 215.0) < 0.0);
+        assert!(at("r&b", 60.0) > 3.0 && at("r&b", 12000.0).abs() < 0.5, "smooth: nothing added on top");
+        assert!(at("metal", 215.0) < -1.5 && at("metal", 4000.0) > 2.0, "tight kick, riff bite");
+        assert!(at("jazz", 215.0) > 1.0 && at("jazz", 50.0) < 0.0, "upright bass above the sub");
+        assert!(at("acoustic", 1000.0) > 1.0 && at("acoustic", 60.0) < 0.0);
+        assert!(at("reggae", 60.0) > 3.0 && at("reggae", 1000.0) < 0.0);
+        assert!(at("lo-fi", 60.0) > 1.5 && at("lo-fi", 12000.0) < -2.0, "warm, soft top");
+    }
+
+    /// The dance curves: the sub carries the track, and each is held to what sets it
+    /// apart within the group.
+    #[test]
+    fn electronic_curves_keep_the_kick_and_their_order() {
+        let group = ["edm", "house", "techno", "trance", "drum & bass", "dubstep", "synthwave"];
+        for name in group {
+            assert!(at(name, 60.0) > 2.0, "{name}: sub");
+            assert!(at(name, 60.0) > at(name, 1000.0) + 1.0, "{name}: the kick over the middle");
+            assert_eq!(find_preset(&builtin_presets(), name).map(|p| p.group), Some("electronic"), "{name}");
+        }
+        let most = |f: &dyn Fn(&str) -> f32, winner: &str| {
+            for name in group.iter().filter(|n| **n != winner) {
+                assert!(f(winner) > f(name), "{winner} against {name}");
+            }
+        };
+        most(&|n| at(n, 50.0), "dubstep");
+        most(&|n| at(n, 12000.0), "trance");
+        most(&|n| -at(n, 215.0), "techno");
+        assert!(at("house", 215.0) > 0.0, "house keeps the low mids");
+    }
+
+    /// The video curves: dialogue up, the mud at 215 Hz down.
+    #[test]
+    fn video_curves_lift_dialogue() {
+        for name in ["movie", "series", "youtube"] {
+            assert!(at(name, 1000.0) > 1.5 && at(name, 2000.0) > 1.5, "{name}: dialogue");
+            assert!(at(name, 215.0) < 0.0, "{name}: mud");
+            assert_eq!(find_preset(&builtin_presets(), name).map(|p| p.group), Some("video"), "{name}");
+        }
+        assert!(at("movie", 60.0) > 1.5, "a film keeps its effects");
+        assert!(at("series", 1000.0) > at("movie", 1000.0) && at("series", 1000.0) > at("youtube", 1000.0));
+        assert!(at("youtube", 12000.0) < -0.5, "less hiss");
     }
 
     #[test]
