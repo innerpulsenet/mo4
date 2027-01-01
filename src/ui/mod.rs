@@ -36,16 +36,34 @@ struct Shot {
     delay: Duration,
 }
 
+/// The curve before the last change, and the preset strength it was made at.
+struct Undo {
+    gains: Vec<i8>,
+    strength: u16,
+    /// This was itself put aside by UNDO, so going to it is a redo.
+    redo: bool,
+}
+
 struct App {
     session: Session,
     snap: Snapshot,
     presets: Vec<Preset>,
+    /// How strongly presets are applied, in percent: one of `store::STRENGTHS`.
+    strength: u16,
     /// What the hand last set, by setting slot, until the headphones confirm.
     holds: HashMap<u8, (Setting, Instant)>,
     /// A dragged value that has not gone out yet.
     unsent: Option<Setting>,
     last_sent: Instant,
     band: Option<usize>,
+    undo: Option<Undo>,
+    /// A node or a fader is being dragged, and when the curve was last edited: changes
+    /// that run together are one step to UNDO.
+    editing: bool,
+    edited: Option<Instant>,
+    /// Bring the preset in use into view at the next chance.
+    reveal: bool,
+    focused: bool,
     naming: Option<String>,
     notice: Option<(String, Tone, Instant)>,
     show_log: bool,
@@ -107,10 +125,16 @@ pub fn run(target: Target, trace: bool, shot: Option<(String, Duration)>, plate:
                 snap: session.snapshot(),
                 session,
                 presets: store::load_presets(),
+                strength: store::load_strength(),
                 holds: HashMap::new(),
                 unsent: None,
                 last_sent: Instant::now(),
                 band: None,
+                undo: None,
+                editing: false,
+                edited: None,
+                reveal: true,
+                focused: true,
                 naming: None,
                 notice: None,
                 show_log: false,
@@ -159,6 +183,17 @@ impl eframe::App for App {
         let busy = self.snap.busy;
         self.holds.retain(|_, (_, at)| busy || at.elapsed() < HOLD);
         let pointer_down = ctx.input(|i| i.pointer.primary_down());
+        self.editing &= pointer_down;
+        // Presets and their strength can be changed from the command line while the
+        // window is open: look again when the window is come back to.
+        let focused = ctx.input(|i| i.focused);
+        if focused && !self.focused {
+            if let Ok(presets) = store::read_presets() {
+                self.presets = presets;
+            }
+            self.strength = store::load_strength();
+        }
+        self.focused = focused;
         if self.unsent.is_some() && (!pointer_down || self.last_sent.elapsed() >= DRAG_PACE) {
             let s = self.unsent.take().unwrap();
             self.send(s);
@@ -174,7 +209,10 @@ impl eframe::App for App {
         look::paint_plate(ui.painter(), full);
         let online = self.snap.link == LinkState::Online;
         match (online, self.online_since) {
-            (true, None) => self.online_since = Some(Instant::now()),
+            (true, None) => {
+                self.online_since = Some(Instant::now());
+                self.reveal = true;
+            }
             (false, Some(_)) => self.online_since = None,
             _ => {}
         }
@@ -220,6 +258,9 @@ impl eframe::App for App {
 /// line that explains it lasts as long.
 const ASK_TIME: Duration = Duration::from_secs(6);
 
+/// What the strength of the presets takes up under their list: a gap, its name, a fader.
+const STRENGTH_H: f32 = 54.0;
+
 /// Room kept at the right of the foot for the version and the maker's mark; the message
 /// line stops short of it.
 const FOOT_MARK_W: f32 = 204.0;
@@ -240,6 +281,29 @@ impl App {
         } else {
             self.unsent = Some(s);
         }
+    }
+
+    /// Note the curve as it is before it changes. A `whole` change (a preset, FLAT) is a
+    /// step of its own; edits that follow each other closely are one step.
+    fn remember(&mut self, shown: &[i8], whole: bool) {
+        let running = self.editing || self.edited.is_some_and(|at| at.elapsed() < Duration::from_millis(1500));
+        if whole || !running {
+            self.undo = Some(Undo { gains: shown.to_vec(), strength: self.strength, redo: false });
+        }
+        self.edited = (!whole).then(Instant::now);
+    }
+
+    /// Swap the curve with the one before it. A second time swaps them back, which is
+    /// also a way to compare the two by ear.
+    fn undo(&mut self, shown: &[i8]) {
+        let Some(before) = self.undo.take() else { return };
+        self.undo = Some(Undo { gains: shown.to_vec(), strength: self.strength, redo: !before.redo });
+        self.edited = None;
+        self.reveal = true;
+        if before.strength != self.strength {
+            self.set_strength(before.strength);
+        }
+        self.send(Setting::EqGains(before.gains));
     }
 
     /// 0 to 1 over the moment after connecting, eased: the dial's light sweeps out to
@@ -505,7 +569,7 @@ impl App {
             // Sound personalization replaces the equalizer; it is the phone app's to run.
             ("PERSONALIZED IN THE PHONE APP", widgets::TINT_2, LampShape::Round, 1.0)
         } else if !audible {
-            ("BYPASSED", steel::TEXT_3, LampShape::Round, 0.0)
+            ("CURVE NOT HEARD", steel::TEXT_3, LampShape::Round, 0.0)
         } else if Some(&shown) != device_curve.as_ref() {
             ("SENDING", TINT, LampShape::Round, pulse(ui.ctx()))
         } else {
@@ -528,39 +592,60 @@ impl App {
         }
 
         let keys_y = inner.bottom() - 26.0;
-        let list = Rect::from_min_max(pos2(inner.left(), top.bottom() + 12.0), pos2(inner.left() + 178.0, keys_y - 12.0));
-        let graph = Rect::from_min_max(pos2(list.right() + 12.0, list.top()), pos2(inner.right(), list.bottom()));
+        let list = Rect::from_min_max(pos2(inner.left(), top.bottom() + 12.0), pos2(inner.left() + 178.0, keys_y - 12.0 - STRENGTH_H));
+        let graph = Rect::from_min_max(pos2(list.right() + 12.0, list.top()), pos2(inner.right(), keys_y - 12.0));
 
         // Where the bands were measured to act, for headphones of the kind that was measured.
         let known = bands::measured(&d).filter(|m| m.len() == bands);
 
-        // Presets: kept in this app, applied by sending their curve.
+        // Presets: kept in this app, applied by sending their curve at the chosen strength.
+        let strength = self.strength;
+        let at_strength = |gains: &[i8], percent: u16| store::scaled(gains, percent, min, max);
         look::well(&p, list, None);
         // The list is a well: pale on aluminum, and what is in it is written, not lit.
         let mut apply: Option<Vec<i8>> = None;
+        let in_use = self.presets.iter().find(|x| usable && at_strength(&x.gains, strength) == shown).map(|x| (x.name.clone(), x.gains.clone()));
+        if usable {
+            // Which preset this is, in the title row: its place in the list may be out of view.
+            let words = match &in_use {
+                Some((name, gains)) => match store::held_at(gains, strength, min, max) {
+                    Some(most) => format!("{name} at {most}%, its most"),
+                    None if strength != store::FULL_STRENGTH && gains.iter().any(|g| *g != 0) => format!("{name} at {strength}%"),
+                    None => name.clone(),
+                },
+                None => "set by hand".into(),
+            };
+            widgets::legend(&p, pos2(inner.right(), r.top() + 13.0), Align2::RIGHT_TOP, &words, 9.5, if in_use.is_some() && audible { look::tinted(TINT, 0.8) } else { look::quiet() });
+        }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list.shrink2(vec2(1.0, 3.0))).id_salt("presets"));
         child.set_clip_rect(list.shrink(1.0));
         child.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        egui::ScrollArea::vertical().show(&mut child, |ui| {
+        let list_out = egui::ScrollArea::vertical().show(&mut child, |ui| {
             let mut group = "";
             let heading = |ui: &mut Ui, text: &str| {
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                 widgets::caption(ui.painter(), Rect::from_min_max(pos2(r.left() + 11.0, r.top() + 7.0), pos2(r.right() - 9.0, r.bottom())), text);
             };
-            for preset in self.presets.iter().filter(|x| x.gains.len() == bands) {
+            // The user's own come first: they are few, and the ones most likely wanted.
+            let (own, builtin): (Vec<&Preset>, Vec<&Preset>) = self.presets.iter().filter(|x| x.gains.len() == bands).partition(|x| !x.builtin);
+            for preset in own.into_iter().chain(builtin) {
                 if preset.group != group {
                     group = preset.group;
                     heading(ui, group);
                 }
-                // Rows are as tight as two lines allow, so as many curves as can be are
-                // in view at once; the list scrolls through the rest.
-                let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 27.5), if usable { Sense::click() } else { Sense::hover() });
+                // Just enough room between rows that a note reads as its own preset's.
+                let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 31.0), if usable { Sense::click() } else { Sense::hover() });
                 if self.saved.as_deref() == Some(preset.name.as_str()) {
                     // A curve that was just saved is brought into view.
                     resp.scroll_to_me(Some(egui::Align::Center));
                     self.saved = None;
                 }
-                let active = usable && preset.gains == shown;
+                let gains = at_strength(&preset.gains, strength);
+                let active = usable && gains == shown;
+                if active && self.reveal {
+                    resp.scroll_to_me(Some(egui::Align::Center));
+                    self.reveal = false;
+                }
                 let rp = widgets::painter(ui, usable);
                 let hover = ui.ctx().animate_bool(resp.id.with("hover"), resp.hovered() && usable);
                 if active || hover > 0.0 {
@@ -570,15 +655,15 @@ impl App {
                     rp.rect_filled(Rect::from_min_size(row.min + vec2(2.0, 5.0), vec2(2.0, row.height() - 10.0)), CornerRadius::same(1), look::written(TINT));
                 }
                 let text_clip = rp.with_clip_rect(Rect::from_min_max(row.min, pos2(row.right() - 46.0, row.bottom())).intersect(rp.clip_rect()));
-                text_clip.text(row.min + vec2(11.0, 0.5), Align2::LEFT_TOP, &preset.name, semi(12.5), look::text());
-                text_clip.text(row.min + vec2(11.0, 14.0), Align2::LEFT_TOP, &preset.note, sans(11.0), look::text_3());
-                widgets::spark(&rp, Rect::from_min_max(pos2(row.right() - 42.0, row.top() + 7.0), pos2(row.right() - 9.0, row.bottom() - 7.0)), &preset.gains, known, if active { look::written(TINT) } else { look::text_3() });
+                text_clip.text(row.min + vec2(11.0, 1.5), Align2::LEFT_TOP, &preset.name, semi(12.5), look::text());
+                text_clip.text(row.min + vec2(11.0, 15.0), Align2::LEFT_TOP, &preset.note, sans(11.0), look::text_3());
+                widgets::spark(&rp, Rect::from_min_max(pos2(row.right() - 42.0, row.top() + 7.0), pos2(row.right() - 9.0, row.bottom() - 7.0)), &gains, known, if active { look::written(TINT) } else { look::text_3() });
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, usable, active, format!("Preset {}", preset.name)));
                 if resp.has_focus() {
                     rp.rect_stroke(row.shrink2(vec2(2.0, 1.0)), CornerRadius::same(steel::R_KEY), Stroke::new(1.0, look::focus()), StrokeKind::Inside);
                 }
                 if resp.clicked() {
-                    apply = Some(preset.gains.clone());
+                    apply = Some(gains);
                 }
             }
             if !self.presets.iter().any(|x| !x.builtin) {
@@ -588,8 +673,44 @@ impl App {
                 ui.painter().text(r.min + vec2(11.0, 2.0), Align2::LEFT_TOP, "SAVE AS keeps a curve here.", sans(11.0), look::text_3());
             }
         });
-        if let Some(gains) = apply {
+        // No preset to bring into view: a curve set by hand, so do not jump later.
+        self.reveal &= !usable;
+        // The list fades out at an edge it continues past.
+        let (offset, view_h) = (list_out.state.offset.y, list_out.inner_rect.height());
+        let fade = |edge: f32, to: f32| {
+            let (top, bottom) = (edge.min(to), edge.max(to));
+            let (a, b) = if edge < to { (steel::well_floor(), Color32::TRANSPARENT) } else { (Color32::TRANSPARENT, steel::well_floor()) };
+            steel::vgrad(&p, Rect::from_min_max(pos2(list.left() + 2.0, top), pos2(list.right() - 8.0, bottom)), a, b);
+        };
+        if offset > 1.0 {
+            fade(list.top() + 1.0, list.top() + 21.0);
+        }
+        if offset + view_h < list_out.content_size.y - 1.0 {
+            fade(list.bottom() - 1.0, list.bottom() - 29.0);
+        }
+        if let Some(gains) = apply.filter(|g| *g != shown || !audible) {
+            self.remember(&shown, true);
             self.send(Setting::EqGains(gains));
+        }
+
+        // Their strength, under the list. Moving it takes the preset in use along; a
+        // curve set by hand stays as it is, because nothing says what it was made from.
+        let strength_r = Rect::from_min_max(pos2(list.left(), list.bottom() + 12.0), pos2(list.right(), keys_y - 12.0));
+        widgets::caption(&p, strength_r, &format!("preset strength, {strength}%"));
+        let fader = Rect::from_min_max(pos2(strength_r.left(), strength_r.bottom() - 26.0), strength_r.max);
+        let detent = store::STRENGTHS.iter().position(|s| *s == strength).map(|i| i as u8);
+        let home = store::STRENGTHS.iter().position(|s| *s == store::FULL_STRENGTH).map(|i| i as u8);
+        let (moved, released) = widgets::fader(ui, fader, "strength", &format!("Preset strength, {strength} percent"), detent, store::STRENGTHS.len() as u8 - 1, home, usable);
+        if let Some(percent) = moved.and_then(|i| store::STRENGTHS.get(usize::from(i)).copied()) {
+            let curve = in_use.as_ref().map(|(_, gains)| at_strength(gains, percent));
+            if curve.is_some() {
+                self.remember(&shown, false);
+                self.editing = !released;
+            }
+            self.set_strength(percent);
+            if let Some(curve) = curve.filter(|c| *c != shown) {
+                self.drag(Setting::EqGains(curve), released);
+            }
         }
 
         let labels = bands::labels(&d, bands);
@@ -602,13 +723,15 @@ impl App {
         let view = widgets::EqView { shown: &shown, device: device_curve.as_deref(), labels: &labels, spoken: &spoken, bands: measured, min, max, audible, enabled: usable, intro };
         let ev = widgets::eq_editor(ui, graph, &view, &mut self.band);
         if let Some(curve) = ev.curve {
+            self.remember(&shown, false);
+            self.editing = !ev.released;
             self.drag(Setting::EqGains(curve), ev.released);
         }
         if usable && (ui.rect_contains_pointer(graph) || ui.rect_contains_pointer(list)) {
             // A curve that is not being heard looks the same in the list and on the keys.
             match sound_mode {
-                Some(0) => self.hint = Some("Sound mode is off, so the curve is not heard. Changing the curve switches the equalizer on.".into()),
-                Some(2) => self.hint = Some("Podcast mode is on: the curve is kept but not heard until the sound mode is Equalizer.".into()),
+                Some(0) => self.hint = Some("Sound mode is off, so the curve is not heard. Picking a preset or changing the curve switches the equalizer on.".into()),
+                Some(2) => self.hint = Some("Podcast mode plays its own sound, not this curve. Picking a preset or changing the curve switches to the equalizer.".into()),
                 _ => {}
             }
         }
@@ -629,9 +752,20 @@ impl App {
             });
         }
 
+        if usable && ui.rect_contains_pointer(strength_r) {
+            self.hint = Some(match &in_use {
+                Some((name, gains)) => match store::held_at(gains, self.strength, min, max) {
+                    Some(most) => format!("{name} stops at {most}%: its largest band is then as far as the headphones go."),
+                    None => "How strongly presets are applied. 100% is each curve as written.".into(),
+                },
+                None => "How strongly presets are applied, from the next one you pick. This curve is not a preset, so it stays as it is.".into(),
+            });
+        }
+
         // Keys under the screen.
         let key_at = |x: f32, w: f32| Rect::from_min_max(pos2(x, keys_y), pos2(x + w, keys_y + 26.0));
-        if widgets::key(ui, key_at(inner.left(), 60.0), "flat", "FLAT", false, TINT, usable, false).on_hover_text("Set every band to 0 dB").clicked() {
+        if widgets::key(ui, key_at(inner.left(), 60.0), "flat", "FLAT", false, TINT, usable, false).on_hover_text("Set every band to 0 dB").clicked() && (shown.iter().any(|g| *g != 0) || !audible) {
+            self.remember(&shown, true);
             self.send(Setting::EqGains(vec![0; bands]));
         }
         let bass = held!(self, BassBoost).or(d.bass_boost);
@@ -640,10 +774,25 @@ impl App {
             self.send(Setting::BassBoost(bass != Some(true)));
         }
 
-        let own = self.presets.iter().position(|x| !x.builtin && x.gains == shown);
+        if self.naming.is_none() {
+            let redo = self.undo.as_ref().is_some_and(|u| u.redo);
+            let can = usable && self.undo.is_some();
+            let tip = match (can, redo) {
+                (false, _) => "Goes back to the curve before the last change",
+                (_, false) => "Go back to the curve before this one. Press again to return, and compare the two (Ctrl+Z)",
+                (_, true) => "Return to the curve you came from (Ctrl+Z)",
+            };
+            let pressed = widgets::key(ui, key_at(inner.left() + 178.0, 60.0), "undo", if redo { "REDO" } else { "UNDO" }, false, TINT, can, false).on_hover_text(tip).clicked();
+            let typed = can && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z));
+            if can && (pressed || typed) {
+                self.undo(&shown);
+            }
+        }
+
+        let own = self.presets.iter().position(|x| !x.builtin && at_strength(&x.gains, self.strength) == shown);
         let right = inner.right();
         if let Some(mut name) = self.naming.take() {
-            let field = Rect::from_min_max(pos2(right - 318.0, keys_y), pos2(right - 138.0, keys_y + 26.0));
+            let field = Rect::from_min_max(pos2((right - 318.0).max(inner.left() + 180.0), keys_y), pos2(right - 138.0, keys_y + 26.0));
             look::well(&p, field, Some(TINT));
             let edit = egui::TextEdit::singleline(&mut name).hint_text("name this curve").font(sans(12.5)).frame(egui::Frame::NONE).margin(egui::Margin::symmetric(8, 0)).vertical_align(egui::Align::Center).char_limit(24);
             let resp = ui.put(field.shrink2(vec2(9.0, 0.0)), edit);
@@ -674,13 +823,19 @@ impl App {
                     ui.ctx().request_repaint_after(Duration::from_secs(4));
                 } else if let Some(i) = own {
                     self.delete_asked = None;
-                    let gone = self.presets.remove(i);
-                    match store::save_presets(&self.presets) {
-                        Ok(()) => self.note(format!("Preset \"{}\" removed", gone.name), Tone::Info),
-                        Err(e) => self.note(format!("Could not save presets: {e}"), Tone::Bad),
+                    let gone = self.presets[i].name.clone();
+                    if self.write_presets(|all| all.retain(|x| x.builtin || x.name != gone)) {
+                        self.note(format!("Preset \"{gone}\" removed"), Tone::Info);
                     }
                 }
             }
+        }
+    }
+
+    fn set_strength(&mut self, percent: u16) {
+        self.strength = percent;
+        if let Err(e) = store::save_strength(percent) {
+            self.note(format!("Could not keep the preset strength: {e}"), Tone::Bad);
         }
     }
 
@@ -690,14 +845,39 @@ impl App {
             self.naming = Some(name.to_string());
             return;
         }
-        self.presets.retain(|x| !x.name.eq_ignore_ascii_case(name));
-        self.presets.push(Preset { name: name.to_string(), note: "saved by you".into(), gains, builtin: false, group: store::YOURS });
-        match store::save_presets(&self.presets) {
-            Ok(()) => {
-                self.saved = Some(name.to_string());
+        let preset = Preset { name: name.to_string(), note: "saved by you".into(), gains, builtin: false, group: store::YOURS };
+        let written = self.write_presets(|all| {
+            all.retain(|x| !x.name.eq_ignore_ascii_case(name));
+            all.push(preset);
+        });
+        if written {
+            self.saved = Some(name.to_string());
+            // The curve is kept as it is heard, so from here on it is the 100%.
+            if self.strength == store::FULL_STRENGTH {
                 self.note(format!("Preset \"{name}\" saved"), Tone::Good);
+            } else {
+                self.note(format!("Preset \"{name}\" saved as it sounds now; preset strength is back at 100%"), Tone::Good);
+                self.set_strength(store::FULL_STRENGTH);
             }
-            Err(e) => self.note(format!("Could not save presets: {e}"), Tone::Bad),
+        }
+    }
+
+    /// Change the presets on disk. They are read again first, because the command line or
+    /// another window may have added some since this one looked.
+    fn write_presets(&mut self, change: impl FnOnce(&mut Vec<Preset>)) -> bool {
+        let written = store::read_presets().and_then(|mut all| {
+            change(&mut all);
+            store::save_presets(&all).map(|()| all)
+        });
+        match written {
+            Ok(all) => {
+                self.presets = all;
+                true
+            }
+            Err(e) => {
+                self.note(format!("Could not save presets: {e}"), Tone::Bad);
+                false
+            }
         }
     }
 
@@ -819,7 +999,7 @@ impl App {
         };
         widgets::caption(&p, Rect::from_min_max(pos2(inner.left(), y), pos2(inner.right(), y + 12.0)), &title);
         y += 16.0;
-        let (moved, released) = widgets::fader(ui, row(y), "sidetone", side.map(|v| v.min(SIDETONE_MAX)), SIDETONE_MAX, online);
+        let (moved, released) = widgets::fader(ui, row(y), "sidetone", "Sidetone", side.map(|v| v.min(SIDETONE_MAX)), SIDETONE_MAX, None, online);
         if let Some(v) = moved {
             self.drag(Setting::Sidetone(v), released);
         }

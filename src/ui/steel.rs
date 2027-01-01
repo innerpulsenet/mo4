@@ -613,6 +613,11 @@ pub fn well(painter: &egui::Painter, r: Rect, tint: Option<Color32>) {
     }
 }
 
+/// The color of a [`well`]'s floor, for what has to fade into it.
+pub fn well_floor() -> Color32 {
+    if light() { AL_WELL } else { INK }
+}
+
 /// A screen let into the plate (`.ip-well-screen`): a well that carries a
 /// picture, a meter, a readout. Dark on both grounds; on steel it is the
 /// well itself. On aluminum a faint ring of shade sits around it, as a bezel

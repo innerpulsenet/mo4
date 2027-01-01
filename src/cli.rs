@@ -19,6 +19,8 @@ MO4: control for Sennheiser MOMENTUM 4 headphones
   mo4 eq <dB> <dB> ...        set every band, in dB (for example: mo4 eq 2 0 -1 1.5 3)
   mo4 eq <preset>             apply a preset by name (for example: mo4 eq classic rock)
   mo4 presets                 list presets
+  mo4 strength                how strongly presets are applied
+  mo4 strength <percent>      50 to 200 in steps of 25; a preset in use follows it
   mo4 connect <name>          have the headphones connect to one of their paired devices
   mo4 watch                   print changes as the headphones report them
   mo4 usb-off                 switch the headphones off over the USB cable
@@ -74,6 +76,16 @@ const KEYS: [&str; 16] = [
     "prompts",
     "hi-res",
 ];
+
+/// The lowest and highest gain the headphones take, in tenths of a dB.
+fn range(d: &Device) -> (i8, i8) {
+    d.eq.map_or((-60, 60), |e| (e.min, e.max))
+}
+
+/// "150%", or "171%, as far as the headphones go" for a curve that runs out of room.
+fn strength_words(gains: &[i8], percent: u16, min: i8, max: i8) -> String {
+    store::held_at(gains, percent, min, max).map_or_else(|| format!("{percent}%"), |most| format!("{most}%, as far as the headphones go"))
+}
 
 fn on_off(v: Option<bool>) -> Option<String> {
     v.map(|b| if b { "on" } else { "off" }.to_string())
@@ -219,6 +231,36 @@ pub fn run(args: &[String], target: &Target, trace: bool) -> Result<(), String> 
             for p in store::load_presets() {
                 println!("{:<10} {:<15} {:<26} {}", p.group, p.name, device::gains_text(&p.gains), p.note);
             }
+            let percent = store::load_strength();
+            if percent != store::FULL_STRENGTH {
+                println!("applied at {percent}% of these gains (see mo4 strength)");
+            }
+        }
+        Some("strength") => {
+            let was = store::load_strength();
+            let Some(wanted) = arg(1) else {
+                println!("{was}%");
+                return Ok(());
+            };
+            let percent = store::parse_strength(wanted).ok_or("the strength is 50 to 200 percent, in steps of 25")?;
+            let mut c = connect(target, trace)?;
+            store::save_strength(percent)?;
+            println!("preset strength = {percent}%");
+            // The preset in use, if the curve on the headphones is one, is applied again.
+            let (min, max) = range(&c.dev);
+            let have = c.dev.eq_gains.clone().unwrap_or_default();
+            let presets = store::load_presets();
+            match presets.iter().find(|p| store::scaled(&p.gains, was, min, max) == have) {
+                Some(p) => {
+                    let gains = store::scaled(&p.gains, percent, min, max);
+                    if gains != have && !c.set(&Setting::EqGains(gains)).map_err(|e| e.to_string())? {
+                        return Err(format!("sent {}, but the headphones report a different curve: {}", p.name, eq_line(&c.dev)));
+                    }
+                    println!("{} at {}", p.name, strength_words(&p.gains, percent, min, max));
+                    println!("{}", eq_line(&c.dev));
+                }
+                None => println!("the curve on the headphones is not a preset, so it stays as it is"),
+            }
         }
         Some("status") => {
             let c = connect(target, trace)?;
@@ -268,7 +310,13 @@ pub fn run(args: &[String], target: &Target, trace: bool) -> Result<(), String> 
             if args.len() > 1 {
                 // A preset's name may be more than one word ("classic rock").
                 let gains = match store::find_preset(&store::load_presets(), &args[1..].join(" ")) {
-                    Some(p) => p.gains.clone(),
+                    Some(p) => {
+                        let (percent, (min, max)) = (store::load_strength(), range(&c.dev));
+                        if percent != store::FULL_STRENGTH {
+                            println!("{} at {}", p.name, strength_words(&p.gains, percent, min, max));
+                        }
+                        store::scaled(&p.gains, percent, min, max)
+                    }
                     None => args[1..].iter().map(|s| store::parse_db(s).ok_or(format!("\"{s}\" is neither a preset nor a gain in dB"))).collect::<Result<_, _>>()?,
                 };
                 let bands = c.dev.eq.map(|e| usize::from(e.bands)).ok_or("the headphones did not report an equalizer (needs firmware 3.18 or newer)")?;

@@ -56,9 +56,14 @@ sound.
 - A lamp says whether the curve is on the headphones, and what the headphones hold is
   drawn dashed behind your edit until the two agree.
 - **Presets** in five groups (tone, music, electronic, games and video), plus your own
-  with SAVE AS.
+  with SAVE AS, which are listed first. The top right corner names the preset in use.
+- **Preset strength**, from 50% to 200%, scales every preset without changing it. A curve
+  grows as a whole until its largest band reaches the headphones' limit and stops there,
+  so it keeps its shape. SAVE AS keeps what you hear and puts the strength back to 100%.
+- **Undo** (Ctrl+Z) goes back to the curve before the last change, and a second press
+  returns, which is also a way to compare two curves by ear.
 - **Bass boost**, and the **sound mode**: off, equalizer or podcast. The curve is only
-  heard in equalizer mode, so editing it switches the mode on.
+  heard in equalizer mode, so editing it or picking a preset switches that mode on.
 
 ![Adaptive noise control with the Classical preset](docs/screenshot-adaptive.png)
 
@@ -152,7 +157,8 @@ above about 5.9 kHz. That is measured; it is not what the headphones report, whi
 The shapes of the bands are measured; the taste is not. These are starting points by
 ear and by reasoning. They assume the bass-forward tuning reviewers agree these
 headphones have, so they add less bass than a curve for a neutral headphone would.
-Change them to taste and keep your own.
+Change them to taste and keep your own. Many are mild: if one is hard to tell from no
+equalizer at all, turn up the preset strength.
 
 ### What the curves rest on
 
@@ -247,6 +253,7 @@ mo4 eq                      the equalizer curve
 mo4 eq 2 0 -1 1.5 3         set every band, in dB
 mo4 eq classic rock         apply a preset by name
 mo4 presets                 list presets
+mo4 strength 150            apply presets at 150% (50 to 200, in steps of 25)
 mo4 connect <name>          have the headphones connect to a paired device
 mo4 watch                   print changes as the headphones report them
 mo4 help                    the settings and their values

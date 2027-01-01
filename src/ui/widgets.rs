@@ -150,12 +150,14 @@ pub fn switch_row_asking(ui: &Ui, rect: Rect, id: impl Hash + std::fmt::Debug, l
 }
 
 /// A horizontal fader with `steps + 1` detents. Returns the detent under the cap when
-/// it moves, and whether the hand has let go.
-pub fn fader(ui: &Ui, rect: Rect, id: impl Hash + std::fmt::Debug, reading: Option<u8>, steps: u8, enabled: bool) -> (Option<u8>, bool) {
+/// it moves, and whether the hand has let go. `name` is for a screen reader.
+/// A fader with a `home` has that detent marked, and a double-click goes back to it.
+#[allow(clippy::too_many_arguments)]
+pub fn fader(ui: &Ui, rect: Rect, id: impl Hash + std::fmt::Debug, name: &str, reading: Option<u8>, steps: u8, home: Option<u8>, enabled: bool) -> (Option<u8>, bool) {
     let enabled = enabled && reading.is_some();
     let value = reading.unwrap_or(0);
     let resp = ui.interact(rect, ui.id().with(id), if enabled { Sense::click_and_drag() } else { Sense::hover() });
-    resp.widget_info(|| egui::WidgetInfo::slider(enabled, f64::from(value), "Sidetone"));
+    resp.widget_info(|| egui::WidgetInfo::slider(enabled, f64::from(value), name));
     if resp.clicked() || resp.drag_started() {
         resp.request_focus();
     }
@@ -164,7 +166,8 @@ pub fn fader(ui: &Ui, rect: Rect, id: impl Hash + std::fmt::Debug, reading: Opti
     let track = Rect::from_min_max(pos2(rect.left() + 6.0, rect.center().y - 3.0), pos2(rect.right() - 6.0, rect.center().y + 3.0));
     for i in 0..=steps {
         let x = track.left() + track.width() * f32::from(i) / f32::from(steps);
-        p.line_segment([pos2(x, track.bottom() + 5.0), pos2(x, track.bottom() + 8.0)], Stroke::new(1.0, look::line(0.35)));
+        let (drop, strength) = if home == Some(i) { (10.0, 0.9) } else { (8.0, 0.35) };
+        p.line_segment([pos2(x, track.bottom() + 5.0), pos2(x, track.bottom() + drop)], Stroke::new(1.0, look::line(strength)));
     }
     let hover = ui.ctx().animate_bool(resp.id.with("hover"), resp.hovered() || resp.dragged());
     if reading.is_some() {
@@ -174,12 +177,16 @@ pub fn fader(ui: &Ui, rect: Rect, id: impl Hash + std::fmt::Debug, reading: Opti
         p.rect(track, CornerRadius::same(steel::R_CAP), steel::INK, Stroke::new(1.0, Color32::from_black_alpha(200)), StrokeKind::Outside);
     }
     let mut out = None;
-    if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked()) {
+    if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.drag_stopped() || resp.clicked()) {
+        // The frame the hand lets go in counts too: a quick drag may end in it.
         let frac = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
         let v = (frac * f32::from(steps)).round() as u8;
         if v != value {
             out = Some(v);
         }
+    }
+    if let Some(home) = home.filter(|_| resp.double_clicked()) {
+        out = (home != value).then_some(home);
     }
     let mut keyed = false;
     if enabled && resp.has_focus() {
@@ -666,7 +673,7 @@ pub fn eq_editor(ui: &Ui, rect: Rect, view: &EqView, selected: &mut Option<usize
             if resp.drag_started() || resp.clicked() || resp.gained_focus() {
                 *selected = Some(band);
             }
-            if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
+            if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.drag_stopped()) {
                 let tenths = floor + (plot.bottom() - pos.y) / plot.height() * (ceiling - floor);
                 curve[band] = snap(tenths);
             }

@@ -187,17 +187,26 @@ pub fn parse_db(s: &str) -> Option<i8> {
     (-128.0..=127.0).contains(&tenths).then_some(tenths as i8)
 }
 
-/// Built-in presets followed by the user's own.
-pub fn load_presets() -> Vec<Preset> {
+/// Built-in presets followed by the user's own. An error means the user's file is there
+/// but could not be read, so nothing may be written over it.
+pub fn read_presets() -> Result<Vec<Preset>, String> {
     let mut all = builtin_presets();
-    if let Some(text) = config_dir().and_then(|d| fs::read_to_string(d.join("presets.txt")).ok()) {
-        for p in parse_presets(&text) {
-            if !all.iter().any(|b| b.name.eq_ignore_ascii_case(&p.name)) {
-                all.push(p);
-            }
+    let text = match config_dir().map(|d| fs::read_to_string(d.join("presets.txt"))) {
+        Some(Ok(text)) => text,
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => String::new(),
+    };
+    for p in parse_presets(&text) {
+        if !all.iter().any(|b| b.name.eq_ignore_ascii_case(&p.name)) {
+            all.push(p);
         }
     }
-    all
+    Ok(all)
+}
+
+/// The same, with only the built-in ones if the file cannot be read.
+pub fn load_presets() -> Vec<Preset> {
+    read_presets().unwrap_or_else(|_| builtin_presets())
 }
 
 pub fn save_presets(presets: &[Preset]) -> Result<(), String> {
@@ -215,6 +224,47 @@ pub fn save_look(name: &str) -> Result<(), String> {
     let dir = config_dir().ok_or("no place to keep it")?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("look.txt"), format!("{name}\n")).map_err(|e| e.to_string())
+}
+
+/// How strongly presets are applied, in percent: the choices, weakest first. The curves
+/// themselves stay as written; 100 is a curve as its table has it.
+pub const STRENGTHS: [u16; 7] = [50, 75, 100, 125, 150, 175, 200];
+pub const FULL_STRENGTH: u16 = 100;
+
+/// "150" or "150%", if it is one of the choices.
+pub fn parse_strength(s: &str) -> Option<u16> {
+    let s = s.trim();
+    s.strip_suffix('%').unwrap_or(s).parse().ok().filter(|v| STRENGTHS.contains(v))
+}
+
+/// The strength last chosen, kept beside the presets; 100 when there is none.
+pub fn load_strength() -> u16 {
+    config_dir().and_then(|d| fs::read_to_string(d.join("strength.txt")).ok()).and_then(|s| parse_strength(&s)).unwrap_or(FULL_STRENGTH)
+}
+
+pub fn save_strength(percent: u16) -> Result<(), String> {
+    let dir = config_dir().ok_or("no place to keep it")?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fs::write(dir.join("strength.txt"), format!("{percent}\n")).map_err(|e| e.to_string())
+}
+
+/// The most a curve can be multiplied by before one of its bands leaves the range the
+/// headphones take. Infinite for a flat curve.
+fn headroom(gains: &[i8], min: i8, max: i8) -> f32 {
+    gains.iter().filter(|g| **g != 0).map(|g| f32::from(if *g > 0 { max } else { min }) / f32::from(*g)).fold(f32::INFINITY, f32::min).max(0.0)
+}
+
+/// A curve at a strength. It grows as a whole until its largest band is at the edge of
+/// the range and then stops: cutting off only that band would change the curve's shape.
+pub fn scaled(gains: &[i8], percent: u16, min: i8, max: i8) -> Vec<i8> {
+    let by = (f32::from(percent) / 100.0).min(headroom(gains, min, max));
+    gains.iter().map(|g| (f32::from(*g) * by).round() as i8).collect()
+}
+
+/// The percentage a curve stops at, if the strength asks for more than it has room for.
+pub fn held_at(gains: &[i8], percent: u16, min: i8, max: i8) -> Option<u16> {
+    let most = headroom(gains, min, max) * 100.0;
+    (f32::from(percent) > most).then_some(most as u16)
 }
 
 pub fn find_preset<'a>(presets: &'a [Preset], name: &str) -> Option<&'a Preset> {
@@ -262,6 +312,46 @@ mod tests {
         assert_eq!(parse_db("0.04"), Some(0));
         assert_eq!(parse_db("loud"), None);
         assert_eq!(parse_db("40"), None);
+    }
+
+    #[test]
+    fn strength_scales_a_curve_and_keeps_its_shape() {
+        let rap = [35, -10, 5, 15, 10];
+        assert_eq!(scaled(&rap, 100, -60, 60), rap);
+        assert_eq!(scaled(&rap, 150, -60, 60), [53, -15, 8, 23, 15]);
+        assert_eq!(scaled(&rap, 50, -60, 60), [18, -5, 3, 8, 5]);
+        // Twice 3.5 dB is past the range, so every band stops growing together.
+        assert_eq!(scaled(&rap, 200, -60, 60), [60, -17, 9, 26, 17]);
+        assert_eq!(held_at(&rap, 200, -60, 60), Some(171));
+        assert_eq!(held_at(&rap, 150, -60, 60), None);
+        // A cut can be the band that runs out first.
+        assert_eq!(scaled(&[10, -40], 200, -60, 60), [15, -60]);
+        assert_eq!(scaled(&[0; 5], 200, -60, 60), [0; 5]);
+        assert_eq!(held_at(&[0; 5], 200, -60, 60), None);
+    }
+
+    /// The window finds the preset in use by its scaled curve, so no two may meet.
+    #[test]
+    fn builtin_presets_are_distinct_and_in_range_at_every_strength() {
+        let all = builtin_presets();
+        for percent in STRENGTHS {
+            let curves: Vec<_> = all.iter().map(|p| scaled(&p.gains, percent, -60, 60)).collect();
+            for (i, a) in curves.iter().enumerate() {
+                assert!(a.iter().all(|g| (-60..=60).contains(g)), "{} at {percent}%", all[i].name);
+                for (j, b) in curves.iter().enumerate().skip(i + 1) {
+                    assert_ne!(a, b, "{} and {} at {percent}%", all[i].name, all[j].name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn parses_strengths() {
+        assert_eq!(parse_strength("150"), Some(150));
+        assert_eq!(parse_strength(" 75%\n"), Some(75));
+        assert_eq!(parse_strength("110"), None);
+        assert_eq!(parse_strength("loud"), None);
+        assert!(STRENGTHS.contains(&FULL_STRENGTH));
     }
 
     #[test]

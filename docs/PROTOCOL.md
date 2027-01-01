@@ -304,7 +304,7 @@ is what the headphones report, not a promise about what is heard.
 | Sound mode | set `0803`, get `0804` | 16-bit: 0 off, 1 equalizer, 2 podcast, 3 sound personalization |
 
 The curve is stored whatever the sound mode, but only heard in mode 1, so MO4 switches
-to mode 1 after an edit if the mode was 0. Presets are the app's own: the headphones
+to mode 1 after an edit if the mode was 0 or 2. Presets are the app's own: the headphones
 hold one curve.
 
 The frequencies the headphones report for the five bands are 90, 325, 1500, 6500 and

@@ -342,8 +342,9 @@ impl Client {
                     }
                 }
                 self.read_gains()?;
-                // The curve is stored either way, but only heard in equalizer mode.
-                if self.dev.sound_mode == Some(0) {
+                // The curve is stored either way, but only heard in equalizer mode. Sound
+                // personalization (3) is the phone app's, and is left alone.
+                if matches!(self.dev.sound_mode, Some(0 | 2)) {
                     self.write(cmd::SOUND_MODE_SET, &[0, 1])?;
                     self.read(cmd::SOUND_MODE_GET, &[])?;
                 }
@@ -471,6 +472,10 @@ mod tests {
         assert!(c.set(&Setting::SoundMode(0)).unwrap());
         assert!(c.set(&Setting::EqGains(vec![127, -128, 0, 15, 30])).unwrap());
         assert_eq!(c.dev.eq_gains, Some(vec![60, -60, 0, 15, 30]));
+        assert_eq!(c.dev.sound_mode, Some(1));
+        // From podcast mode too: a preset that is picked is a preset to be heard.
+        assert!(c.set(&Setting::SoundMode(2)).unwrap());
+        assert!(c.set(&Setting::EqGains(vec![10, 0, 0, 0, 0])).unwrap());
         assert_eq!(c.dev.sound_mode, Some(1));
     }
 
